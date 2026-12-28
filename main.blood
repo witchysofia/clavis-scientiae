@@ -1,0 +1,1693 @@
+namespace clavis_ritual
+
+// =============================================================================
+// CLAVIS SCIENTIAE — Interactive Engraved Key & Seal Core in Blood
+// Artistic programming in Blood. No fluid simulation. No keeper called.
+// Names are paths, not cages. Silence is not consent.
+// =============================================================================
+
+pub struct Keeper {
+    name: str
+    hindered: bool
+    consent: bool
+    silence_is_consent: bool
+}
+
+@derive(Copy)
+pub struct Rite {
+    turn: u64
+    rota: u64
+    deus: u64
+    homo: u64
+    key_turns: u64
+    denied: u64
+    keeper_called: bool
+    resident_entered: bool
+}
+
+@derive(Copy)
+pub enum Act {
+    Name
+    Sigil
+    Knock
+    Hinder
+    Consent
+    Silence
+    Enter
+}
+
+// =============================================================================
+// Plate Layout Constants (shared with clavis-agy.html)
+// Logical unit space: Y in [-1.0, 1.0], X in [-1.315, 1.315] (1000x760 folio)
+// =============================================================================
+
+pub const PI: f32 = 3.14159265f32
+pub const TAU: f32 = 6.28318530f32
+pub const HALF_PI: f32 = 1.57079632f32
+
+pub const BOW_CX: f32 = -0.22f32
+pub const BOW_CY: f32 = -0.31f32
+pub const BOW_R_OUTER: f32 = 0.42f32
+pub const BOW_R_MOTTO: f32 = 0.355f32
+pub const BOW_R_INNER: f32 = 0.295f32
+pub const BOW_R_DIAMOND: f32 = 0.295f32
+pub const BOW_R_TRI: f32 = 0.205f32
+pub const BOW_R_SEAL: f32 = 0.062f32
+
+pub const BIT_X0: f32 = -0.595f32
+pub const BIT_Y0: f32 = 0.33f32
+pub const BIT_CELL_W: f32 = 0.11f32
+pub const BIT_CELL_H: f32 = 0.10f32
+
+pub const SHAFT_X0: f32 = -0.268f32
+pub const SHAFT_X1: f32 = -0.172f32
+pub const SHAFT_Y0: f32 = 0.09f32
+pub const SHAFT_Y1: f32 = 0.75f32
+
+pub const DOOR_CX: f32 = 0.66f32
+pub const DOOR_CY: f32 = 0.16f32
+pub const DOOR_HW: f32 = 0.23f32
+pub const DOOR_HH: f32 = 0.39f32
+
+pub const SIDE_DOOR_CX: f32 = 1.02f32
+pub const SIDE_DOOR_CY: f32 = -0.34f32
+pub const SIDE_DOOR_HW: f32 = 0.13f32
+pub const SIDE_DOOR_HH: f32 = 0.21f32
+
+// Zone IDs returned by hit_test
+pub const ZONE_NONE: u32 = 0u32
+pub const ZONE_BOW_OUTER: u32 = 1u32
+pub const ZONE_BOW_MOTTO: u32 = 2u32
+pub const ZONE_DIAMOND: u32 = 3u32
+pub const ZONE_TRIANGLE: u32 = 4u32
+pub const ZONE_CENTER_SEAL: u32 = 5u32
+pub const ZONE_SIDE_RUBRIC: u32 = 6u32
+pub const ZONE_SHAFT: u32 = 7u32
+pub const ZONE_VERITATEM: u32 = 8u32
+pub const ZONE_BIT_GRID: u32 = 9u32
+pub const ZONE_DOOR_MAIN: u32 = 10u32
+pub const ZONE_DOOR_SIDE: u32 = 11u32
+pub const ZONE_INSCRIPTION: u32 = 12u32
+
+// State buffer lengths
+pub const INTS_LEN: u64 = 32u64
+pub const SIM_LEN: u64 = 1024u64
+pub const GEO_LEN: u64 = 2048u64
+pub const PATH_LEN: u64 = 192u64
+pub const PARTICLE_COUNT: u64 = 72u64
+pub const RIPPLE_COUNT: u64 = 12u64
+pub const TUMBLER_COUNT: u64 = 12u64
+pub const TICK_COUNT: u64 = 32u64
+pub const RAY_COUNT: u64 = 32u64
+pub const MAX_PATH_NODES: u64 = 32u64
+
+// ints[] layout
+// 0..11  : tumbler current heights (0..3)
+// 12..23 : tumbler target heights (0..3)
+// 24     : detent quarter (0..3)
+// 25     : ripple write cursor (0..11)
+// 26     : last hover zone
+// 27     : last hover sub-index
+// 28     : active matched tumbler count (0..12)
+// 29     : completed columns bitmask (bit 0=ROTA, 1=HOMO, 2=DEUS)
+// 30     : total detent crossings
+// 31     : frame counter
+
+// sim[] layout
+// 0  : bow_angle
+// 1  : bow_vel
+// 2  : bow_target_angle
+// 3  : homo_angle
+// 4  : tri_angle
+// 5  : tri_vel
+// 6  : tri_target_offset
+// 7  : diamond_angle
+// 8  : tilt_x
+// 9  : tilt_y
+// 10 : key_slide_x
+// 11 : key_slide_y
+// 12 : key_slide_vel_x
+// 13 : door_open
+// 14 : side_door_open
+// 15 : bolt_slide
+// 16 : truth_beam
+// 17 : hinder_glow
+// 18 : enter_glow
+// 19 : silence_pulse
+// 20 : denied_flash
+// 21 : entered_flash
+// 22 : time_acc
+// 23 : smooth_mx
+// 24 : smooth_my
+// 25 : detent_angle_acc
+// 26 : shaft_shimmer
+// 27 : last_detent_flash
+// 28 : harmony_smooth
+// 29 : drag_start_angle
+// 30 : drag_anchor_bow
+// 31 : drag_anchor_key_x
+// 32 : drag_start_mx
+// 33 : was_dragging_bow
+// 34 : was_dragging_key
+// 35 : cursor_r
+// 36 : cursor_angle
+// 37 : portal_align
+// 38 : sigil_breathe
+// 39 : letter_glow_t
+// 40 : letter_glow_a
+// 41 : letter_glow_r
+// 42 : letter_glow_o
+// 43 : letter_glow_h
+// 44 : letter_glow_o2
+// 45 : letter_glow_m
+// 46 : letter_glow_o3
+// 47 : detent_event_flag
+// 48 : col_bonus_flash
+// 49..60  : tumbler visual elevation (12)
+// 61..72  : tumbler glow (12)
+// 73..84  : tumbler flash (12)
+// 96..143 : 12 ripples x 4 (cx, cy, radius, alpha)
+// 160..591: 72 particles x 6 (x, y, vx, vy, life, kind_seed)
+
+// =============================================================================
+// Deterministic Pure-Blood Math & Hash Primitives (no external libs)
+// =============================================================================
+
+@overflow(wrap)
+pub fn hash64(input: u64) -> u64 {
+    let x = input + 0x9e3779b97f4a7c15u64
+    let y = (x ^ (x >> 30u64)) * 0xbf58476d1ce4e5b9u64
+    let z = (y ^ (y >> 27u64)) * 0x94d049bb133111ebu64
+    z ^ (z >> 31u64)
+}
+
+pub fn hash_unit_f32(input: u64) -> f32 {
+    let h = hash64(input) & 0x00ffffffu64
+    h.to_f32() / 16777216.0f32
+}
+
+pub fn abs_f32(x: f32) -> f32 {
+    if x < 0.0f32 { -x } else { x }
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+pub fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let denom = edge1 - edge0
+    if abs_f32(denom) < 0.00001f32 { return 0.0f32 }
+    let t = clamp_f32((x - edge0) / denom, 0.0f32, 1.0f32)
+    t * t * (3.0f32 - 2.0f32 * t)
+}
+
+pub fn wrap_angle(angle: f32) -> f32 {
+    let k = ((angle + PI) / TAU).to_i64()
+    let a = angle - k.to_f32() * TAU
+    if a > PI { a - TAU } else if a < -PI { a + TAU } else { a }
+}
+
+pub fn angle_diff(target: f32, current: f32) -> f32 {
+    wrap_angle(target - current)
+}
+
+pub fn sin_f32(x: f32) -> f32 {
+    // Range-reduce to [-PI, PI], then fold to [-HALF_PI, HALF_PI], 7th-order minimax-like Taylor.
+    let r = wrap_angle(x)
+    if r > HALF_PI {
+        r = PI - r
+    } else if r < -HALF_PI {
+        r = -PI - r
+    }
+    let r2 = r * r
+    let s = r * (1.0f32 - r2 * (0.16666667f32 - r2 * (0.00833333f32 - r2 * 0.00019841f32)))
+    clamp_f32(s, -1.0f32, 1.0f32)
+}
+
+pub fn cos_f32(x: f32) -> f32 {
+    sin_f32(x + HALF_PI)
+}
+
+pub fn sqrt_f32(x: f32) -> f32 {
+    if x <= 0.0f32 { return 0.0f32 }
+    // Deterministic seed guess + 5 Newton iterations.
+    let g = if x > 1.0f32 { x * 0.5f32 } else { 1.0f32 }
+    let i = 0u32
+    while i < 6u32 {
+        g = 0.5f32 * (g + x / g)
+        i += 1u32
+    }
+    // Refine once more for large or tiny values
+    let j = 0u32
+    while j < 4u32 {
+        g = 0.5f32 * (g + x / g)
+        j += 1u32
+    }
+    g
+}
+
+pub fn atan_approx(z: f32) -> f32 {
+    // Valid for |z| <= 1, error < 0.002
+    let z2 = z * z
+    z / (1.0f32 + 0.28125f32 * z2)
+}
+
+pub fn atan2_f32(y: f32, x: f32) -> f32 {
+    let ax = abs_f32(x)
+    let ay = abs_f32(y)
+    if ax < 0.000001f32 && ay < 0.000001f32 { return 0.0f32 }
+    let a = if ax >= ay {
+        atan_approx(y / x)
+    } else {
+        let base = atan_approx(x / y)
+        if y >= 0.0f32 { HALF_PI - base } else { -HALF_PI - base }
+    }
+    if x < 0.0f32 && ax >= ay {
+        if y >= 0.0f32 { a + PI } else { a - PI }
+    } else {
+        a
+    }
+}
+
+pub fn dist_f32(x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    let dx = x2 - x1
+    let dy = y2 - y1
+    sqrt_f32(dx * dx + dy * dy)
+}
+
+// =============================================================================
+// Core Rite Logic & Theme Invariants
+// =============================================================================
+
+pub fn initial() -> Rite {
+    Rite { turn: 0u64, rota: 0u64, deus: 0u64, homo: 0u64, key_turns: 0u64, denied: 0u64, keeper_called: false, resident_entered: false }
+}
+
+pub fn safe(rite: Rite) -> bool {
+    !rite.keeper_called
+}
+
+pub fn letter_point(ch: u64) -> u64 {
+    // A 5x5 magic-square-ish alphabet wheel. Names become paths, not cages.
+    let n = ch % 25u64
+    let x = (n * 7u64 + 3u64) % 5u64
+    let y = (n * 11u64 + 1u64) % 5u64
+    y * 5u64 + x
+}
+
+pub fn letter_norm_x(ch: u64) -> f32 {
+    let p = letter_point(ch)
+    let gx = (p % 5u64).to_f32()
+    (gx - 2.0f32) * 0.42f32
+}
+
+pub fn letter_norm_y(ch: u64) -> f32 {
+    let p = letter_point(ch)
+    let gy = (p / 5u64).to_f32()
+    (gy - 2.0f32) * 0.42f32
+}
+
+@overflow(wrap)
+pub fn sigil_word(word: str) -> u64 {
+    let acc = 1469598103934665603u64
+    let i = 0u64
+    while i < word.len() {
+        let b = word.byte(i).to_u64()
+        acc = hash64(acc ^ (b + letter_point(b) * 257u64))
+        i += 1u64
+    }
+    acc
+}
+
+@overflow(wrap)
+pub fn seed_from_bytes(word: [u8]) -> u64 {
+    let acc = 1469598103934665603u64
+    let i = 0u64
+    while i < word.len() {
+        let b = word[i].to_u64()
+        // Normalize ASCII lowercase to uppercase so paths match human names
+        let upper = if b >= 97u64 && b <= 122u64 { b - 32u64 } else { b }
+        acc = hash64(acc ^ (upper + letter_point(upper) * 257u64))
+        i += 1u64
+    }
+    acc
+}
+
+pub fn act(mut rite: Rite, keeper: Keeper, action: Act) -> Rite {
+    rite.turn += 1u64
+    rite.rota = (rite.rota + 1u64) % 4u64
+    if action is .Name {
+        rite.homo += 1u64
+    } else if action is .Sigil {
+        rite.deus += 1u64
+    } else if action is .Knock {
+        rite.key_turns += 1u64
+    } else if action is .Hinder {
+        rite.denied += 1u64
+    } else if action is .Consent {
+        if keeper.consent && !keeper.hindered {
+            rite.key_turns += 1u64
+        } else {
+            rite.denied += 1u64
+        }
+    } else if action is .Silence {
+        if keeper.silence_is_consent {
+            rite.keeper_called = true
+        }
+    } else if action is .Enter {
+        if keeper.consent && !keeper.hindered && rite.key_turns >= 2u64 {
+            rite.resident_entered = true
+        } else {
+            rite.denied += 1u64
+        }
+    }
+    rite
+}
+
+pub fn rota_word(rite: Rite) -> str {
+    if rite.rota == 0u64 { "DEUS" } else if rite.rota == 1u64 { "HOMO" } else if rite.rota == 2u64 { "ROTA" } else { "VERITAS" }
+}
+
+pub fn key_teeth(rite: Rite) -> str {
+    let a = if rite.rota == 0u64 { "DEUS " } else { "deus " }
+    let b = if rite.rota == 1u64 { "HOMO " } else { "homo " }
+    let c = if rite.rota == 2u64 { "ROTA " } else { "rota " }
+    let d = if rite.rota == 3u64 { "VERITAS" } else { "veritas" }
+    "${a}${b}${c}${d}"
+}
+
+pub fn render_sigil(seed: u64, turn: u64) -> str {
+    render_sigil_ex(seed, turn, 0.0f32, 0.0f32, 0u64)
+}
+
+@overflow(wrap)
+pub fn render_sigil_ex(seed: u64, turn: u64, mx: f32, my: f32, rota: u64) -> str {
+    let out = ""
+    let shift_x = clamp_f32(mx * 3.0f32, -3.0f32, 3.0f32).to_i64()
+    let shift_y = clamp_f32(my * 2.0f32, -2.0f32, 2.0f32).to_i64()
+    let y = 0u64
+    while y < 17u64 {
+        let x = 0u64
+        while x < 43u64 {
+            let cx = 21i64 + shift_x
+            let cy = 7i64 + shift_y
+            let dx = x.to_i64() - cx
+            let dy = (y.to_i64() - cy) * 2i64
+            let dist = dx * dx + dy * dy
+            let ring = dist >= 165i64 && dist <= 215i64
+            let inner_ring = dist >= 72i64 && dist <= 92i64
+            let square = (x.to_i64() == cx - 12i64 || x.to_i64() == cx + 12i64) && y.to_i64() >= cy - 5i64 && y.to_i64() <= cy + 5i64
+                || (y.to_i64() == cy - 5i64 || y.to_i64() == cy + 5i64) && x.to_i64() >= cx - 12i64 && x.to_i64() <= cx + 12i64
+            let tri_base = y.to_i64() == cy + 4i64 && x.to_i64() >= cx - 8i64 && x.to_i64() <= cx + 8i64
+            let tri_l = (x.to_i64() - cx) + (y.to_i64() - (cy - 4i64)) == 0i64 && y.to_i64() >= cy - 4i64 && y.to_i64() <= cy + 4i64
+            let tri_r = (x.to_i64() - cx) - (y.to_i64() - (cy - 4i64)) == 0i64 && y.to_i64() >= cy - 4i64 && y.to_i64() <= cy + 4i64
+            let shaft = x == 21u64 && y >= 12u64 && y <= 16u64
+            let bit = y >= 14u64 && y <= 16u64 && x >= 15u64 && x <= 20u64
+            let h = hash64(seed ^ (x * 131u64) ^ (y * 8191u64) ^ (turn * 2654435761u64) ^ (rota * 97u64))
+            let star = h % 89u64 == 0u64
+            if x.to_i64() == cx && y.to_i64() == cy {
+                out.push("K")
+            } else if x.to_i64() == cx && y.to_i64() == cy - 7i64 {
+                out.push("T")
+            } else if x.to_i64() == cx + 14i64 && y.to_i64() == cy {
+                out.push("A")
+            } else if x.to_i64() == cx - 14i64 && y.to_i64() == cy {
+                out.push("O")
+            } else if shaft {
+                out.push("|")
+            } else if bit {
+                if (x + y) % 2u64 == 0u64 { out.push("#") } else { out.push("+") }
+            } else if ring {
+                out.push("o")
+            } else if tri_base || tri_l || tri_r {
+                out.push("/")
+            } else if square {
+                out.push("#")
+            } else if inner_ring {
+                out.push(":")
+            } else if star {
+                out.push(".")
+            } else {
+                out.push(" ")
+            }
+            x += 1u64
+        }
+        out.push("\n")
+        y += 1u64
+    }
+    out
+}
+
+// =============================================================================
+// Packed Rite (bits 0..51 backward-compatible, bits 52..63 extended telemetry)
+// =============================================================================
+
+pub fn pack_rite(rite: Rite) -> u64 {
+    (rite.turn & 65535u64)
+        | ((rite.rota & 3u64) << 16u64)
+        | ((rite.key_turns & 255u64) << 18u64)
+        | ((rite.denied & 255u64) << 26u64)
+        | ((if rite.resident_entered { 1u64 } else { 0u64 }) << 34u64)
+        | ((if rite.keeper_called { 1u64 } else { 0u64 }) << 35u64)
+        | ((rite.deus & 255u64) << 36u64)
+        | ((rite.homo & 255u64) << 44u64)
+}
+
+pub fn pack_rite_ext(rite: Rite, matches: u32, zone: u32, door_stage: u32, detent: u32) -> u64 {
+    pack_rite(rite)
+        | ((matches.to_u64() & 15u64) << 52u64)
+        | ((zone.to_u64() & 15u64) << 56u64)
+        | ((door_stage.to_u64() & 3u64) << 60u64)
+        | ((detent.to_u64() & 3u64) << 62u64)
+}
+
+pub fn unpack_rite(packed: u64) -> Rite {
+    Rite {
+        turn: packed & 65535u64,
+        rota: (packed >> 16u64) & 3u64,
+        key_turns: (packed >> 18u64) & 255u64,
+        denied: (packed >> 26u64) & 255u64,
+        resident_entered: ((packed >> 34u64) & 1u64) == 1u64,
+        keeper_called: ((packed >> 35u64) & 1u64) == 1u64,
+        deus: (packed >> 36u64) & 255u64,
+        homo: (packed >> 44u64) & 255u64,
+    }
+}
+
+pub fn act_from_code(code: u32) -> Act {
+    if code == 0u32 { Act.Name } else if code == 1u32 { Act.Sigil } else if code == 2u32 { Act.Knock } else if code == 3u32 { Act.Hinder } else if code == 4u32 { Act.Consent } else if code == 5u32 { Act.Silence } else { Act.Enter }
+}
+
+// =============================================================================
+// Interactive Engine Helpers (Pure Blood Simulation & Engraving Geometry)
+// =============================================================================
+
+@overflow(wrap)
+fn spawn_ripple(mut ints: [u32], mut sim: [f32], cx: f32, cy: f32) {
+    if ints.len() < INTS_LEN || sim.len() < SIM_LEN { return }
+    let idx = (ints[25] % 12u32).to_u64()
+    ints[25] = (ints[25] + 1u32) % 12u32
+    let base = 96u64 + idx * 4u64
+    sim[base] = cx
+    sim[base + 1u64] = cy
+    sim[base + 2u64] = 0.015f32
+    sim[base + 3u64] = 1.0f32
+}
+
+@overflow(wrap)
+fn burst_particles(mut sim: [f32], seed: u64, cx: f32, cy: f32, kind: f32, count: u64) {
+    if sim.len() < SIM_LEN { return }
+    let spawned = 0u64
+    let i = 0u64
+    while i < PARTICLE_COUNT && spawned < count {
+        let base = 160u64 + i * 6u64
+        let life = sim[base + 4u64]
+        let cur_kind = sim[base + 5u64]
+        if cur_kind >= 1.5f32 || life < 0.25f32 || i >= 40u64 {
+            let h1 = hash_unit_f32(seed ^ (i * 197u64) ^ (spawned * 3571u64) ^ 0x1111u64)
+            let h2 = hash_unit_f32(seed ^ (i * 313u64) ^ (spawned * 7919u64) ^ 0x2222u64)
+            let ang = h1 * TAU
+            let spd = 0.14f32 + h2 * 0.42f32
+            sim[base] = cx
+            sim[base + 1u64] = cy
+            sim[base + 2u64] = cos_f32(ang) * spd
+            sim[base + 3u64] = sin_f32(ang) * spd
+            sim[base + 4u64] = 0.75f32 + h2 * 0.45f32
+            sim[base + 5u64] = kind
+            spawned += 1u64
+        }
+        i += 1u64
+    }
+}
+
+@overflow(wrap)
+fn assign_targets(seed: u64, mut ints: [u32]) {
+    if ints.len() < INTS_LEN { return }
+    let i = 0u64
+    while i < TUMBLER_COUNT {
+        let h = hash64(seed ^ (i * 0x9e3779b9u64) ^ 0x51a7u64)
+        ints[12u64 + i] = (h & 3u64).to_u32()
+        i += 1u64
+    }
+}
+
+fn count_matches_and_cols(mut ints: [u32]) -> u32 {
+    if ints.len() < INTS_LEN { return 0u32 }
+    let total = 0u32
+    let col_mask = 0u32
+    let c = 0u64
+    while c < 3u64 {
+        let col_ok = true
+        let r = 0u64
+        while r < 4u64 {
+            let idx = c * 4u64 + r
+            if ints[idx] == ints[12u64 + idx] {
+                total += 1u32
+            } else {
+                col_ok = false
+            }
+            r += 1u64
+        }
+        if col_ok {
+            col_mask = col_mask | (1u32 << c.to_u32())
+        }
+        c += 1u64
+    }
+    ints[28] = total
+    ints[29] = col_mask
+    total
+}
+
+@overflow(wrap)
+pub fn build_sigil_path(name1: [u8], name2: [u8], name3: [u8], mut out: [f32]) -> u32 {
+    if out.len() < 6u64 { return 0u32 }
+    let max_n = out.len() / 6u64
+    let limit = if max_n < MAX_PATH_NODES { max_n } else { MAX_PATH_NODES }
+    let count = 0u64
+
+    let src = 0u32
+    while src < 3u32 && count < limit {
+        let slice = if src == 0u32 { name1 } else if src == 1u32 { name2 } else { name3 }
+        let i = 0u64
+        while i < slice.len() && count < limit {
+            let raw = slice[i].to_u64()
+            let ch = if raw >= 97u64 && raw <= 122u64 { raw - 32u64 } else { raw }
+            if ch > 32u64 {
+                let p = letter_point(ch)
+                let base = count * 6u64
+                out[base] = letter_norm_x(ch)
+                out[base + 1u64] = letter_norm_y(ch)
+                out[base + 2u64] = ch.to_f32()
+                out[base + 3u64] = p.to_f32()
+                out[base + 4u64] = src.to_f32()
+                out[base + 5u64] = hash_unit_f32(ch * 131u64 + count * 977u64 + src.to_u64() * 31u64)
+                count += 1u64
+            }
+            i += 1u64
+        }
+        src += 1u32
+    }
+    count.to_u32()
+}
+
+pub fn hit_test_plate(nx: f32, ny: f32, key_slide_x: f32) -> u32 {
+    // Shift key hit boxes by live key_slide_x so dragging keeps hit tests exact!
+    let kbx = BOW_CX + key_slide_x
+    let dx = nx - kbx
+    let dy = ny - BOW_CY
+    let r = sqrt_f32(dx * dx + dy * dy)
+
+    // Center seal (keyhole heart)
+    if r <= BOW_R_SEAL {
+        return ZONE_CENTER_SEAL
+    }
+    // Inscribed triangle (approximate inner disk)
+    if r <= BOW_R_TRI {
+        let ang = wrap_angle(atan2_f32(dy, dx))
+        let face = if ang >= -0.52f32 && ang < 1.57f32 { 0u32 } else if ang >= 1.57f32 || ang < -2.62f32 { 1u32 } else { 2u32 }
+        return ZONE_TRIANGLE | (face << 8u32)
+    }
+    // Diamond & inner ring
+    if r <= BOW_R_INNER {
+        let manhattan = abs_f32(dx) + abs_f32(dy)
+        if manhattan <= BOW_R_DIAMOND * 1.04f32 {
+            let corner = if abs_f32(dx) >= abs_f32(dy) {
+                if dx > 0.0f32 { 1u32 } else { 3u32 }
+            } else {
+                if dy < 0.0f32 { 0u32 } else { 2u32 }
+            }
+            return ZONE_DIAMOND | (corner << 8u32)
+        }
+        let q = if dx >= 0.0f32 && dy < 0.0f32 { 0u32 } else if dx >= 0.0f32 && dy >= 0.0f32 { 1u32 } else if dx < 0.0f32 && dy >= 0.0f32 { 2u32 } else { 3u32 }
+        return ZONE_BOW_MOTTO | (q << 8u32)
+    }
+    // Curved motto band (Pulsate et aperietur vobis)
+    if r <= BOW_R_MOTTO {
+        let q = if dx >= 0.0f32 && dy < 0.0f32 { 0u32 } else if dx >= 0.0f32 && dy >= 0.0f32 { 1u32 } else if dx < 0.0f32 && dy >= 0.0f32 { 2u32 } else { 3u32 }
+        return ZONE_BOW_MOTTO | (q << 8u32)
+    }
+    // Outer ring (T / A / R / O)
+    if r <= BOW_R_OUTER + 0.025f32 {
+        let cardinal = if abs_f32(dy) >= abs_f32(dx) {
+            if dy < 0.0f32 { 0u32 } else { 2u32 }
+        } else {
+            if dx >= 0.0f32 { 1u32 } else { 3u32 }
+        }
+        return ZONE_BOW_OUTER | (cardinal << 8u32)
+    }
+
+    // 4x3 Bit grid (col 0=ROTA, col 1=HOMO, col 2=DEUS; row 0..3)
+    let bx0 = BIT_X0 + key_slide_x
+    let bx1 = bx0 + BIT_CELL_W * 3.0f32
+    let by0 = BIT_Y0
+    let by1 = BIT_Y0 + BIT_CELL_H * 4.0f32
+    if nx >= bx0 && nx <= bx1 && ny >= by0 && ny <= by1 {
+        let col = clamp_f32((nx - bx0) / BIT_CELL_W, 0.0f32, 2.999f32).to_u32()
+        let row = clamp_f32((ny - by0) / BIT_CELL_H, 0.0f32, 3.999f32).to_u32()
+        let idx = col * 4u32 + row
+        return ZONE_BIT_GRID | (idx << 8u32)
+    }
+
+    // Shaft (Exi ut Introeas)
+    let sx0 = SHAFT_X0 + key_slide_x
+    let sx1 = SHAFT_X1 + key_slide_x
+    if nx >= sx0 && nx <= sx1 && ny >= SHAFT_Y0 && ny <= SHAFT_Y1 {
+        let seg = clamp_f32((ny - SHAFT_Y0) / ((SHAFT_Y1 - SHAFT_Y0) / 3.0f32), 0.0f32, 2.999f32).to_u32()
+        return ZONE_SHAFT | (seg << 8u32)
+    }
+
+    // Vertical VERITATEM motto right of shaft
+    if nx > sx1 && nx <= sx1 + 0.12f32 && ny >= SHAFT_Y0 + 0.02f32 && ny <= SHAFT_Y1 {
+        return ZONE_VERITATEM
+    }
+
+    // Side rubric (triangle 1 2 3 / Per / square 1 2 3 4)
+    if nx >= -0.78f32 + key_slide_x && nx <= -0.42f32 + key_slide_x && ny >= 0.07f32 && ny <= 0.34f32 {
+        return ZONE_SIDE_RUBRIC
+    }
+
+    // Main arched threshold door
+    if nx >= DOOR_CX - DOOR_HW && nx <= DOOR_CX + DOOR_HW && ny >= DOOR_CY - DOOR_HH && ny <= DOOR_CY + DOOR_HH {
+        return ZONE_DOOR_MAIN
+    }
+
+    // Side small arched portal
+    if nx >= SIDE_DOOR_CX - SIDE_DOOR_HW && nx <= SIDE_DOOR_CX + SIDE_DOOR_HW && ny >= SIDE_DOOR_CY - SIDE_DOOR_HH && ny <= SIDE_DOOR_CY + SIDE_DOOR_HH {
+        return ZONE_DOOR_SIDE
+    }
+
+    // Bottom Luke 11:52 inscription
+    if ny >= 0.77f32 && ny <= 0.99f32 {
+        return ZONE_INSCRIPTION
+    }
+
+    ZONE_NONE
+}
+
+fn door_stage_of(rite: Rite, hindered: bool) -> u32 {
+    if hindered { 3u32 } else if rite.resident_entered { 2u32 } else if rite.key_turns >= 2u64 { 1u32 } else { 0u32 }
+}
+
+@overflow(wrap)
+fn init_particles(seed: u64, mut sim: [f32]) {
+    let i = 0u64
+    while i < PARTICLE_COUNT {
+        let base = 160u64 + i * 6u64
+        let h1 = hash_unit_f32(seed ^ (i * 193u64) ^ 0xa1u64)
+        let h2 = hash_unit_f32(seed ^ (i * 389u64) ^ 0xb2u64)
+        let h3 = hash_unit_f32(seed ^ (i * 769u64) ^ 0xc3u64)
+        if i < 28u64 {
+            // Orbiting bow constellation stars
+            let ang = h1 * TAU
+            let rad = 0.44f32 + h2 * 0.24f32
+            sim[base] = BOW_CX + cos_f32(ang) * rad
+            sim[base + 1u64] = BOW_CY + sin_f32(ang) * rad
+            sim[base + 2u64] = 0.0f32
+            sim[base + 3u64] = 0.0f32
+            sim[base + 4u64] = 0.45f32 + h3 * 0.55f32
+            sim[base + 5u64] = 0.0f32
+        } else {
+            // Ambient iron-gall ink & parchment dust motes
+            sim[base] = -1.25f32 + h1 * 2.50f32
+            sim[base + 1u64] = -0.95f32 + h2 * 1.90f32
+            sim[base + 2u64] = (h3 - 0.5f32) * 0.02f32
+            sim[base + 3u64] = (h1 - 0.5f32) * 0.015f32
+            sim[base + 4u64] = 0.30f32 + h3 * 0.70f32
+            sim[base + 5u64] = 1.0f32
+        }
+        i += 1u64
+    }
+}
+
+fn write_str_out(text: str, mut out: [u8]) -> u32 {
+    let bytes = std.bytes.of_str(text)
+    let n = if bytes.len() < out.len() { bytes.len() } else { out.len() }
+    let i = 0u64
+    while i < n {
+        out[i] = bytes[i]
+        i += 1u64
+    }
+    n.to_u32()
+}
+
+fn zone_description(zone: u32, sub: u32, rite: Rite) -> str {
+    if zone == ZONE_CENTER_SEAL {
+        "CENTER SEAL (K): Click to knock. \"Pulsate et aperietur vobis\" — knock and it shall be opened."
+    } else if zone == ZONE_BOW_OUTER {
+        let ch = if sub == 0u32 { "T" } else if sub == 1u32 { "A" } else if sub == 2u32 { "R" } else { "O" }
+        "OUTER WHEEL [${ch}] (T-A-R-O / ROTA): Drag to rotate the brass bow through cardinal detents to turn the key."
+    } else if zone == ZONE_BOW_MOTTO {
+        "MOTTO BAND: \"Pulsate et aperietur vobis\" — the ring of asking without coercion. Rota: ${rota_word(rite)}."
+    } else if zone == ZONE_DIAMOND {
+        let plaque = if sub == 0u32 { "I.S." } else if sub == 1u32 { "T.V." } else if sub == 2u32 { "S.C." } else { "E.R." }
+        "INSCRIBED SQUARE [${plaque}]: The four-cornered frame of measure; names are paths across it, never cages."
+    } else if zone == ZONE_TRIANGLE {
+        let tri = if sub == 0u32 { "S." } else if sub == 1u32 { "P." } else { "F." }
+        "INNER TRIANGLE [${tri}]: Divided prism inside the diamond. Scroll wheel twists its alignment."
+    } else if zone == ZONE_SIDE_RUBRIC {
+        "RUBRIC (△ 1 2 3 · Per · □ 1 2 3 4): \"Through triangle and square.\" Click to shift geometric harmony."
+    } else if zone == ZONE_SHAFT {
+        let word = if sub == 0u32 { "Exi" } else if sub == 1u32 { "ut" } else { "Introeas" }
+        "KEY SHAFT [${word}]: \"Go out so that you may enter.\" Drag the key rightward toward the threshold door."
+    } else if zone == ZONE_VERITATEM {
+        "VERITATEM: Vertical engraving of truth beside the shaft. Click to invoke Name and brighten the ink."
+    } else if zone == ZONE_BIT_GRID {
+        let col = sub / 4u32
+        let row = sub % 4u32
+        let col_name = if col == 0u32 { "ROTA" } else if col == 1u32 { "HOMO" } else { "DEUS" }
+        let letter = if col == 0u32 {
+            if row == 0u32 { "R" } else if row == 1u32 { "O" } else if row == 2u32 { "T" } else { "A" }
+        } else if col == 1u32 {
+            if row == 0u32 { "H" } else if row == 1u32 { "O" } else if row == 2u32 { "M" } else { "O" }
+        } else {
+            if row == 0u32 { "D" } else if row == 1u32 { "E" } else if row == 2u32 { "U" } else { "S" }
+        }
+        "BIT WARD [${col_name} · ${letter}]: Click or scroll to tune this tumbler tooth to the seed's brass ward."
+    } else if zone == ZONE_DOOR_MAIN {
+        if rite.resident_entered {
+            "THRESHOLD OPEN: Truth entered by consent. The keeper did not hinder. Keeper remains false."
+        } else {
+            "THRESHOLD DOOR: Click to attempt entry (needs consent + no hindering + key turns >= 2; currently ${rite.key_turns})."
+        }
+    } else if zone == ZONE_DOOR_SIDE {
+        "SILENT WITNESS ARCH: \"Qui potest capere, capiat.\" Click to knock gently and reflect on consent."
+    } else if zone == ZONE_INSCRIPTION {
+        "LUKE 11:52: \"Woe to you lawyers, for you have taken away the key of knowledge; you hindered those entering.\""
+    } else {
+        "FOLIO PLATE: Move across the engraving to turn the dial & wake ink dust. Drag the bow to spin or shaft to slide."
+    }
+}
+
+// =============================================================================
+// Interactive Wasm Exports (all prefixed clavis_*)
+// =============================================================================
+
+@export("clavis_version")
+pub fn clavis_version() -> u32 {
+    0x00020100u32
+}
+
+@export("clavis_ints_len")
+pub fn clavis_ints_len() -> u32 {
+    INTS_LEN.to_u32()
+}
+
+@export("clavis_sim_len")
+pub fn clavis_sim_len() -> u32 {
+    SIM_LEN.to_u32()
+}
+
+@export("clavis_geo_len")
+pub fn clavis_geo_len() -> u32 {
+    GEO_LEN.to_u32()
+}
+
+@export("clavis_path_len")
+pub fn clavis_path_len() -> u32 {
+    PATH_LEN.to_u32()
+}
+
+@export("clavis_initial")
+pub fn clavis_initial() -> u64 {
+    pack_rite(initial())
+}
+
+@export("clavis_step")
+pub fn clavis_step(packed: u64, action_code: u32, consent: u32, hindered: u32) -> u64 {
+    // Keeper invariant: silence_is_consent is strictly hardcoded false in host exports.
+    let keeper = Keeper { name: "host", hindered: hindered != 0u32, consent: consent != 0u32, silence_is_consent: false }
+    let next = act(mut unpack_rite(packed), keeper, act_from_code(action_code))
+    let matches = ((packed >> 52u64) & 15u64).to_u32()
+    let zone = ((packed >> 56u64) & 15u64).to_u32()
+    let detent = ((packed >> 62u64) & 3u64).to_u32()
+    pack_rite_ext(next, matches, zone, door_stage_of(next, hindered != 0u32), detent)
+}
+
+@export("clavis_seed_word")
+pub fn clavis_seed_word(word: [u8]) -> u64 {
+    seed_from_bytes(word)
+}
+
+@export("clavis_render")
+pub fn clavis_render(seed: u64, turn: u64, mut out: [u8]) -> u32 {
+    write_str_out(render_sigil(seed, turn), mut out)
+}
+
+@export("clavis_render_interactive")
+pub fn clavis_render_interactive(seed: u64, packed: u64, mx: f32, my: f32, mut out: [u8]) -> u32 {
+    let r = unpack_rite(packed)
+    write_str_out(render_sigil_ex(seed, r.turn, mx, my, r.rota), mut out)
+}
+
+@export("clavis_teeth_text")
+pub fn clavis_teeth_text(packed: u64, mut out: [u8]) -> u32 {
+    write_str_out(key_teeth(unpack_rite(packed)), mut out)
+}
+
+@export("clavis_zone_text")
+pub fn clavis_zone_text(zone: u32, sub: u32, _seed: u64, packed: u64, mut out: [u8]) -> u32 {
+    write_str_out(zone_description(zone, sub, unpack_rite(packed)), mut out)
+}
+
+@export("clavis_init_engine")
+pub fn clavis_init_engine(seed: u64, mut ints: [u32], mut sim: [f32]) -> u64 {
+    let i = 0u64
+    while i < ints.len() {
+        ints[i] = 0u32
+        i += 1u64
+    }
+    let j = 0u64
+    while j < sim.len() {
+        sim[j] = 0.0f32
+        j += 1u64
+    }
+    assign_targets(seed, mut ints)
+    // Start tumblers gently offset from target so player can tune them!
+    let t = 0u64
+    while t < TUMBLER_COUNT && t < ints.len() {
+        let tgt = ints[12u64 + t]
+        ints[t] = (tgt + (if t % 3u64 == 0u64 { 0u32 } else if t % 2u64 == 0u64 { 1u32 } else { 2u32 })) & 3u32
+        if sim.len() >= SIM_LEN {
+            sim[49u64 + t] = ints[t].to_f32() / 3.0f32
+        }
+        t += 1u64
+    }
+    let matches = count_matches_and_cols(mut ints)
+    init_particles(seed, mut sim)
+    spawn_ripple(mut ints, mut sim, BOW_CX, BOW_CY)
+    pack_rite_ext(initial(), matches, ZONE_NONE, 0u32, 0u32)
+}
+
+@export("clavis_reseed_engine")
+pub fn clavis_reseed_engine(seed: u64, name1: [u8], name2: [u8], name3: [u8], mut ints: [u32], mut sim: [f32], mut path_out: [f32]) -> u32 {
+    assign_targets(seed, mut ints)
+    let _m = count_matches_and_cols(mut ints)
+    init_particles(seed, mut sim)
+    spawn_ripple(mut ints, mut sim, BOW_CX, BOW_CY)
+    burst_particles(mut sim, seed, BOW_CX, BOW_CY, 4.0f32, 10u64)
+    if sim.len() >= SIM_LEN {
+        sim[5] = sim[5] + 2.4f32
+        sim[26] = 1.0f32
+    }
+    build_sigil_path(name1, name2, name3, mut path_out)
+}
+
+@export("clavis_hit_test")
+pub fn clavis_hit_test(nx: f32, ny: f32, sim: [f32]) -> u32 {
+    let slide = if sim.len() > 10u64 { sim[10] } else { 0.0f32 }
+    hit_test_plate(nx, ny, slide)
+}
+
+@export("clavis_engine_act")
+pub fn clavis_engine_act(packed: u64, seed: u64, action_code: u32, flags: u32, mut ints: [u32], mut sim: [f32]) -> u64 {
+    let consent = (flags & 1u32) != 0u32
+    let hindered = (flags & 2u32) != 0u32
+    let keeper = Keeper { name: "host", hindered: hindered, consent: consent, silence_is_consent: false }
+    let prev = unpack_rite(packed)
+    let was_entered = prev.resident_entered
+    let action = act_from_code(action_code)
+    let next = act(mut prev, keeper, action)
+
+    if sim.len() >= SIM_LEN && ints.len() >= INTS_LEN {
+        if action is .Name {
+            sim[5] = sim[5] + 1.8f32
+            sim[26] = 1.0f32
+            spawn_ripple(mut ints, mut sim, BOW_CX, BOW_CY)
+            burst_particles(mut sim, seed ^ next.turn, BOW_CX, BOW_CY, 4.0f32, 6u64)
+        } else if action is .Sigil {
+            sim[2] = sim[2] + HALF_PI
+            sim[6] = sim[6] + 1.0471975f32
+            spawn_ripple(mut ints, mut sim, BOW_CX, BOW_CY)
+            burst_particles(mut sim, seed ^ next.turn, BOW_CX, BOW_CY, 4.0f32, 8u64)
+        } else if action is .Knock {
+            sim[1] = sim[1] + 4.2f32
+            sim[2] = sim[2] + HALF_PI
+            spawn_ripple(mut ints, mut sim, BOW_CX, BOW_CY)
+            burst_particles(mut sim, seed ^ next.turn, BOW_CX, BOW_CY, 4.0f32, 10u64)
+        } else if action is .Hinder {
+            sim[20] = 1.0f32
+            sim[17] = 1.0f32
+            spawn_ripple(mut ints, mut sim, DOOR_CX, DOOR_CY)
+            burst_particles(mut sim, seed ^ next.turn, DOOR_CX, DOOR_CY, 3.0f32, 14u64)
+        } else if action is .Consent {
+            if consent && !hindered {
+                sim[2] = sim[2] + HALF_PI
+                sim[18] = 0.85f32
+                spawn_ripple(mut ints, mut sim, DOOR_CX - 0.14f32, DOOR_CY)
+                burst_particles(mut sim, seed ^ next.turn, DOOR_CX - 0.14f32, DOOR_CY, 2.0f32, 10u64)
+            } else {
+                sim[20] = 1.0f32
+                spawn_ripple(mut ints, mut sim, DOOR_CX, DOOR_CY)
+                burst_particles(mut sim, seed ^ next.turn, DOOR_CX, DOOR_CY, 3.0f32, 12u64)
+            }
+        } else if action is .Silence {
+            // Silence is NEVER consent: stays safe, shows muted warning ring
+            sim[19] = 1.0f32
+            spawn_ripple(mut ints, mut sim, SIDE_DOOR_CX, SIDE_DOOR_CY)
+        } else if action is .Enter {
+            if next.resident_entered && !was_entered {
+                sim[21] = 1.0f32
+                sim[18] = 1.0f32
+                spawn_ripple(mut ints, mut sim, DOOR_CX, DOOR_CY)
+                burst_particles(mut sim, seed ^ next.turn, DOOR_CX, DOOR_CY, 2.0f32, 22u64)
+            } else if next.resident_entered {
+                sim[18] = 0.9f32
+                burst_particles(mut sim, seed ^ next.turn, DOOR_CX, DOOR_CY, 2.0f32, 10u64)
+            } else {
+                sim[20] = 1.0f32
+                spawn_ripple(mut ints, mut sim, DOOR_CX, DOOR_CY)
+                burst_particles(mut sim, seed ^ next.turn, DOOR_CX, DOOR_CY, 3.0f32, 14u64)
+            }
+        }
+    }
+    let matches = if ints.len() >= INTS_LEN { ints[28] } else { 0u32 }
+    let zone = if ints.len() >= INTS_LEN { ints[26] } else { 0u32 }
+    let detent = if ints.len() >= INTS_LEN { ints[24] } else { 0u32 }
+    pack_rite_ext(next, matches, zone, door_stage_of(next, hindered), detent)
+}
+
+@export("clavis_pointer_click")
+pub fn clavis_pointer_click(packed: u64, seed: u64, nx: f32, ny: f32, flags: u32, mut ints: [u32], mut sim: [f32]) -> u64 {
+    if ints.len() < INTS_LEN || sim.len() < SIM_LEN { return packed }
+    let slide = sim[10]
+    let hit = hit_test_plate(nx, ny, slide)
+    let zone = hit & 255u32
+    let sub = (hit >> 8u32) & 255u32
+    let consent = (flags & 1u32) != 0u32
+    let hindered = (flags & 2u32) != 0u32
+    let rite = unpack_rite(packed)
+
+    if zone == ZONE_BIT_GRID && sub < 12u32 {
+        // Tune tumbler tooth!
+        let idx = sub.to_u64()
+        let prev_col_mask = ints[29]
+        ints[idx] = (ints[idx] + 1u32) & 3u32
+        sim[73u64 + idx] = 1.0f32
+        let matches = count_matches_and_cols(mut ints)
+        let new_col_mask = ints[29]
+        let cx = BIT_X0 + slide + ((sub / 4u32).to_f32() + 0.5f32) * BIT_CELL_W
+        let cy = BIT_Y0 + ((sub % 4u32).to_f32() + 0.5f32) * BIT_CELL_H
+        spawn_ripple(mut ints, mut sim, cx, cy)
+        if ints[idx] == ints[12u64 + idx] {
+            burst_particles(mut sim, seed ^ idx ^ rite.turn, cx, cy, 4.0f32, 8u64)
+        }
+        // Newly completed column awards a genuine key turn!
+        if (new_col_mask & (new_col_mask ^ prev_col_mask)) != 0u32 {
+            rite.key_turns += 1u64
+            rite.turn += 1u64
+            rite.rota = (rite.rota + 1u64) % 4u64
+            sim[48] = 1.0f32
+            burst_particles(mut sim, seed ^ 0x777u64 ^ rite.turn, cx, cy, 2.0f32, 16u64)
+        }
+        return pack_rite_ext(rite, matches, zone, door_stage_of(rite, hindered), ints[24])
+    } else if zone == ZONE_CENTER_SEAL {
+        return clavis_engine_act(packed, seed, 2u32, flags, mut ints, mut sim) // Knock
+    } else if zone == ZONE_BOW_OUTER || zone == ZONE_BOW_MOTTO {
+        return clavis_engine_act(packed, seed, 1u32, flags, mut ints, mut sim) // Sigil / Rotate
+    } else if zone == ZONE_DIAMOND || zone == ZONE_TRIANGLE || zone == ZONE_SIDE_RUBRIC {
+        sim[6] = sim[6] + 1.0471975f32
+        sim[5] = sim[5] + 3.2f32
+        return clavis_engine_act(packed, seed, 1u32, flags, mut ints, mut sim)
+    } else if zone == ZONE_SHAFT || zone == ZONE_VERITATEM {
+        return clavis_engine_act(packed, seed, 0u32, flags, mut ints, mut sim) // Name
+    } else if zone == ZONE_DOOR_MAIN {
+        return clavis_engine_act(packed, seed, 6u32, flags, mut ints, mut sim) // Enter
+    } else if zone == ZONE_DOOR_SIDE {
+        return clavis_engine_act(packed, seed, 4u32, flags, mut ints, mut sim) // Consent check
+    } else if zone == ZONE_INSCRIPTION {
+        return clavis_engine_act(packed, seed, 5u32, flags, mut ints, mut sim) // Silence (always safe!)
+    }
+
+    // Subtle knock ripple on empty parchment
+    spawn_ripple(mut ints, mut sim, nx, ny)
+    let _c = consent
+    packed
+}
+
+@export("clavis_wheel")
+pub fn clavis_wheel(packed: u64, seed: u64, nx: f32, ny: f32, delta_y: f32, flags: u32, mut ints: [u32], mut sim: [f32]) -> u64 {
+    if ints.len() < INTS_LEN || sim.len() < SIM_LEN { return packed }
+    let dir = if delta_y > 0.0f32 { 1.0f32 } else { -1.0f32 }
+    let hit = hit_test_plate(nx, ny, sim[10])
+    let zone = hit & 255u32
+    let sub = (hit >> 8u32) & 255u32
+    let hindered = (flags & 2u32) != 0u32
+    let rite = unpack_rite(packed)
+
+    if zone == ZONE_BIT_GRID && sub < 12u32 {
+        let idx = sub.to_u64()
+        let prev_col_mask = ints[29]
+        let step = if delta_y > 0.0f32 { 1u32 } else { 3u32 }
+        ints[idx] = (ints[idx] + step) & 3u32
+        sim[73u64 + idx] = 1.0f32
+        let matches = count_matches_and_cols(mut ints)
+        let new_col_mask = ints[29]
+        if (new_col_mask & (new_col_mask ^ prev_col_mask)) != 0u32 {
+            rite.key_turns += 1u64
+            rite.turn += 1u64
+            sim[48] = 1.0f32
+            burst_particles(mut sim, seed ^ idx, nx, ny, 2.0f32, 12u64)
+        }
+        return pack_rite_ext(rite, matches, zone, door_stage_of(rite, hindered), ints[24])
+    } else if zone == ZONE_TRIANGLE || zone == ZONE_DIAMOND {
+        sim[6] = sim[6] + dir * 0.5235988f32
+        sim[5] = sim[5] + dir * 2.2f32
+    } else {
+        sim[2] = sim[2] + dir * 0.3926991f32
+        sim[1] = sim[1] + dir * 1.6f32
+    }
+    pack_rite_ext(rite, ints[28], zone, door_stage_of(rite, hindered), ints[24])
+}
+
+@export("clavis_tick")
+@overflow(wrap)
+pub fn clavis_tick(
+    packed: u64,
+    seed: u64,
+    mx: f32,
+    my: f32,
+    vx: f32,
+    vy: f32,
+    raw_dt: f32,
+    flags: u32,
+    mut ints: [u32],
+    mut sim: [f32],
+    mut geo: [f32]
+) -> u64 {
+    if ints.len() < INTS_LEN || sim.len() < SIM_LEN || geo.len() < GEO_LEN {
+        return packed
+    }
+    let dt = clamp_f32(raw_dt, 0.001f32, 0.05f32)
+    let consent = (flags & 1u32) != 0u32
+    let hindered = (flags & 2u32) != 0u32
+    let dragging_bow = (flags & 8u32) != 0u32
+    let dragging_key = (flags & 16u32) != 0u32
+    let pointer_inside = (flags & 32u32) != 0u32
+
+    let rite = unpack_rite(packed)
+    ints[31] = ints[31] + 1u32
+    let frame = ints[31].to_u64()
+    sim[22] = sim[22] + dt
+    let t = sim[22]
+
+    // Smooth cursor tracking
+    let smx = lerp_f32(sim[23], if pointer_inside { mx } else { sin_f32(t * 0.37f32) * 0.25f32 }, clamp_f32(dt * 9.0f32, 0.0f32, 1.0f32))
+    let smy = lerp_f32(sim[24], if pointer_inside { my } else { cos_f32(t * 0.29f32) * 0.20f32 }, clamp_f32(dt * 9.0f32, 0.0f32, 1.0f32))
+    sim[23] = smx
+    sim[24] = smy
+
+    // Key horizontal slide interaction (pushing the engraved key toward the arched door)
+    let was_drag_key = sim[34] > 0.5f32
+    if dragging_key {
+        if !was_drag_key {
+            sim[32] = mx
+            sim[31] = sim[10]
+        }
+        let target_slide = clamp_f32(sim[31] + (mx - sim[32]), -0.05f32, 0.58f32)
+        // Resistance if hindered!
+        let capped = if hindered { clamp_f32(target_slide, -0.05f32, 0.22f32) } else { target_slide }
+        sim[12] = (capped - sim[10]) * 18.0f32
+        sim[10] = lerp_f32(sim[10], capped, clamp_f32(dt * 18.0f32, 0.0f32, 1.0f32))
+        if hindered && target_slide > 0.24f32 && sim[20] < 0.2f32 {
+            sim[20] = 0.85f32
+            rite.denied += 1u64
+            spawn_ripple(mut ints, mut sim, DOOR_CX - 0.18f32, DOOR_CY)
+            burst_particles(mut sim, seed ^ frame, DOOR_CX - 0.18f32, DOOR_CY, 3.0f32, 8u64)
+        }
+        // Entering by sliding key right into the unlocked door!
+        if !hindered && consent && rite.key_turns >= 2u64 && sim[10] > 0.48f32 && !rite.resident_entered {
+            rite.resident_entered = true
+            rite.turn += 1u64
+            sim[21] = 1.0f32
+            sim[18] = 1.0f32
+            spawn_ripple(mut ints, mut sim, DOOR_CX, DOOR_CY)
+            burst_particles(mut sim, seed ^ frame, DOOR_CX, DOOR_CY, 2.0f32, 24u64)
+        }
+    } else {
+        // Gentle rest position: pulled slightly toward the open door if resident entered
+        let rest_x = if rite.resident_entered { 0.42f32 } else if pointer_inside { clamp_f32(smx * 0.035f32, -0.025f32, 0.05f32) } else { 0.0f32 }
+        sim[10] = lerp_f32(sim[10], rest_x, clamp_f32(dt * 4.5f32, 0.0f32, 1.0f32))
+        sim[12] = sim[12] * 0.85f32
+    }
+    sim[34] = if dragging_key { 1.0f32 } else { 0.0f32 }
+
+    let key_slide_x = sim[10]
+    let kbx = BOW_CX + key_slide_x
+    let dx = smx - kbx
+    let dy = smy - BOW_CY
+    let cursor_r = sqrt_f32(dx * dx + dy * dy)
+    let cursor_ang = atan2_f32(dy, dx)
+    sim[35] = cursor_r
+    sim[36] = cursor_ang
+
+    // Bow rotation: either directly dragged or gently steered by continuous mouse motion!
+    let prev_bow = sim[0]
+    let was_drag_bow = sim[33] > 0.5f32
+    let detent_event = 0.0f32
+    if dragging_bow {
+        let raw_ang = atan2_f32(my - BOW_CY, mx - kbx)
+        if !was_drag_bow {
+            sim[29] = raw_ang
+            sim[30] = sim[0]
+        }
+        let delta_a = angle_diff(raw_ang, sim[29])
+        let target_bow = sim[30] + delta_a
+        let dstep = target_bow - sim[0]
+        sim[1] = dstep / dt
+        sim[0] = target_bow
+        sim[2] = target_bow
+        sim[25] = sim[25] + dstep
+        // Crossing every quarter turn (PI/2) fires a genuine Blood detent turn!
+        if abs_f32(sim[25]) >= HALF_PI {
+            if sim[25] > 0.0f32 { sim[25] = sim[25] - HALF_PI } else { sim[25] = sim[25] + HALF_PI }
+            ints[24] = (ints[24] + 1u32) & 3u32
+            ints[30] = ints[30] + 1u32
+            rite.turn += 1u64
+            rite.rota = (rite.rota + 1u64) % 4u64
+            if !hindered {
+                rite.key_turns += 1u64
+                detent_event = 1.0f32
+                sim[27] = 1.0f32
+                spawn_ripple(mut ints, mut sim, kbx, BOW_CY)
+                burst_particles(mut sim, seed ^ frame, kbx, BOW_CY, 4.0f32, 9u64)
+            } else {
+                rite.denied += 1u64
+                sim[20] = 0.7f32
+                burst_particles(mut sim, seed ^ frame, kbx, BOW_CY, 3.0f32, 7u64)
+            }
+        }
+    } else {
+        // Spring-damped target + continuous subtle cursor-angle coupling so hovering always moves the engraved brass!
+        let hover_bias = if pointer_inside { sin_f32(cursor_ang - 0.5f32) * 0.22f32 + vx * 0.06f32 } else { 0.0f32 }
+        let target = sim[2] + hover_bias
+        let err = target - sim[0]
+        sim[1] = sim[1] + err * 22.0f32 * dt
+        sim[1] = sim[1] * clamp_f32(1.0f32 - dt * 6.5f32, 0.0f32, 1.0f32)
+        sim[0] = sim[0] + sim[1] * dt
+    }
+    sim[33] = if dragging_bow { 1.0f32 } else { 0.0f32 }
+    let bow_omega = (sim[0] - prev_bow) / dt
+
+    // Counter-rotating HOMO inner band + inscribed diamond + divided S/P/F triangle
+    let homo_target = -sim[0] * 0.65f32 + (if pointer_inside { smx * 0.25f32 } else { sin_f32(t * 0.4f32) * 0.08f32 })
+    sim[3] = lerp_f32(sim[3], homo_target, clamp_f32(dt * 8.0f32, 0.0f32, 1.0f32))
+    let diam_target = sim[0] * 0.18f32 + (if pointer_inside { sin_f32(cursor_ang) * 0.08f32 } else { 0.0f32 })
+    sim[7] = lerp_f32(sim[7], diam_target, clamp_f32(dt * 6.0f32, 0.0f32, 1.0f32))
+    let tri_target = sim[6] + (if pointer_inside { sin_f32(cursor_ang) * 0.24f32 + cos_f32(cursor_ang * 2.0f32) * 0.10f32 } else { t * 0.05f32 })
+    let tri_err = tri_target - sim[4]
+    sim[5] = sim[5] + tri_err * 16.0f32 * dt
+    sim[5] = sim[5] * clamp_f32(1.0f32 - dt * 5.2f32, 0.0f32, 1.0f32)
+    sim[4] = sim[4] + sim[5] * dt
+
+    // Subtle parallax tilt responding continuously to mouse
+    sim[8] = lerp_f32(sim[8], clamp_f32(smx * 0.55f32, -0.7f32, 0.7f32), clamp_f32(dt * 6.0f32, 0.0f32, 1.0f32))
+    sim[9] = lerp_f32(sim[9], clamp_f32(smy * 0.55f32, -0.7f32, 0.7f32), clamp_f32(dt * 6.0f32, 0.0f32, 1.0f32))
+    sim[11] = lerp_f32(sim[11], sin_f32(t * 1.15f32) * 0.008f32 + (if pointer_inside { (smy - BOW_CY) * 0.015f32 } else { 0.0f32 }), clamp_f32(dt * 5.0f32, 0.0f32, 1.0f32))
+
+    // Hit test current hover zone
+    let hit = hit_test_plate(mx, my, key_slide_x)
+    let hover_zone = if pointer_inside { hit & 255u32 } else { ZONE_NONE }
+    let hover_sub = if pointer_inside { (hit >> 8u32) & 255u32 } else { 0u32 }
+    ints[26] = hover_zone
+    ints[27] = hover_sub
+
+    // Door, iron bolt, truth beam, hinder glow kinematics
+    let portal_align = clamp_f32(smoothstep_f32(0.0f32, 0.50f32, key_slide_x) * 0.65f32 + (if rite.key_turns >= 2u64 { 0.35f32 } else { rite.key_turns.to_f32() * 0.175f32 }), 0.0f32, 1.0f32)
+    sim[37] = portal_align
+    let target_door = if rite.resident_entered && !hindered { 1.0f32 } else if consent && !hindered && rite.key_turns >= 2u64 { 0.24f32 + portal_align * 0.16f32 } else { 0.0f32 }
+    sim[13] = lerp_f32(sim[13], target_door, clamp_f32(dt * 3.8f32, 0.0f32, 1.0f32))
+    let target_side_door = if hover_zone == ZONE_DOOR_SIDE { 0.45f32 } else if rite.resident_entered { 0.55f32 } else { 0.06f32 }
+    sim[14] = lerp_f32(sim[14], target_side_door, clamp_f32(dt * 3.2f32, 0.0f32, 1.0f32))
+    let target_bolt = if hindered { 1.0f32 } else { 0.0f32 }
+    sim[15] = lerp_f32(sim[15], target_bolt, clamp_f32(dt * 7.5f32, 0.0f32, 1.0f32))
+    let target_beam = if rite.resident_entered && !hindered { 1.0f32 } else { sim[13] * 0.45f32 }
+    sim[16] = lerp_f32(sim[16], target_beam, clamp_f32(dt * 3.5f32, 0.0f32, 1.0f32))
+
+    // Decay transient glow/flash pulses
+    sim[17] = clamp_f32(if hindered { lerp_f32(sim[17], 0.55f32, dt * 4.0f32) } else { sim[17] - dt * 1.4f32 }, 0.0f32, 1.0f32)
+    sim[18] = clamp_f32(if rite.resident_entered { lerp_f32(sim[18], 0.45f32, dt * 2.5f32) } else { sim[18] - dt * 1.2f32 }, 0.0f32, 1.0f32)
+    sim[19] = clamp_f32(sim[19] - dt * 0.85f32, 0.0f32, 1.0f32)
+    sim[20] = clamp_f32(sim[20] - dt * 1.6f32, 0.0f32, 1.0f32)
+    sim[21] = clamp_f32(sim[21] - dt * 0.7f32, 0.0f32, 1.0f32)
+    sim[26] = clamp_f32(sim[26] - dt * 0.9f32, 0.0f32, 1.0f32)
+    sim[27] = clamp_f32(sim[27] - dt * 2.4f32, 0.0f32, 1.0f32)
+    sim[47] = detent_event
+    sim[48] = clamp_f32(sim[48] - dt * 1.1f32, 0.0f32, 1.0f32)
+    sim[38] = 0.5f32 + 0.5f32 * sin_f32(t * 1.7f32 + cursor_r * 3.0f32)
+
+    // Letter proximity glow on outer T-A-R-O & inner H-O-M-O
+    let li = 0u64
+    while li < 4u64 {
+        let la = -HALF_PI + li.to_f32() * HALF_PI + sim[0]
+        let lx = kbx + cos_f32(la) * 0.39f32
+        let ly = BOW_CY + sin_f32(la) * 0.39f32
+        let d = dist_f32(smx, smy, lx, ly)
+        let prox = clamp_f32(1.0f32 - d / 0.35f32, 0.0f32, 1.0f32)
+        let active_rota = if rite.rota == li { 0.35f32 } else { 0.0f32 }
+        sim[39u64 + li] = lerp_f32(sim[39u64 + li], clamp_f32(prox + active_rota, 0.0f32, 1.0f32), clamp_f32(dt * 10.0f32, 0.0f32, 1.0f32))
+
+        let hb = -0.7854f32 + li.to_f32() * HALF_PI + sim[3]
+        let hx = kbx + cos_f32(hb) * 0.255f32
+        let hy = BOW_CY + sin_f32(hb) * 0.255f32
+        let hd = dist_f32(smx, smy, hx, hy)
+        let hprox = clamp_f32(1.0f32 - hd / 0.30f32, 0.0f32, 1.0f32)
+        sim[43u64 + li] = lerp_f32(sim[43u64 + li], hprox, clamp_f32(dt * 10.0f32, 0.0f32, 1.0f32))
+        li += 1u64
+    }
+
+    // Update 12 DEUS/HOMO/ROTA tumblers
+    let matches = count_matches_and_cols(mut ints)
+    let harmony_tgt = matches.to_f32() / 12.0f32
+    sim[28] = lerp_f32(sim[28], harmony_tgt, clamp_f32(dt * 6.0f32, 0.0f32, 1.0f32))
+    let ti = 0u64
+    while ti < TUMBLER_COUNT {
+        let cur_h = ints[ti].to_f32() / 3.0f32
+        sim[49u64 + ti] = lerp_f32(sim[49u64 + ti], cur_h, clamp_f32(dt * 12.0f32, 0.0f32, 1.0f32))
+        let is_hover = hover_zone == ZONE_BIT_GRID && hover_sub.to_u64() == ti
+        let is_match = ints[ti] == ints[12u64 + ti]
+        let glow_tgt = (if is_hover { 1.0f32 } else { 0.0f32 }) + (if is_match { 0.45f32 } else { 0.0f32 })
+        sim[61u64 + ti] = lerp_f32(sim[61u64 + ti], clamp_f32(glow_tgt, 0.0f32, 1.0f32), clamp_f32(dt * 10.0f32, 0.0f32, 1.0f32))
+        sim[73u64 + ti] = clamp_f32(sim[73u64 + ti] - dt * 2.5f32, 0.0f32, 1.0f32)
+        ti += 1u64
+    }
+
+    // Update 12 expanding engraved ripples
+    let ri = 0u64
+    while ri < RIPPLE_COUNT {
+        let base = 96u64 + ri * 4u64
+        let a = sim[base + 3u64]
+        if a > 0.005f32 {
+            sim[base + 2u64] = sim[base + 2u64] + dt * (0.34f32 + a * 0.25f32)
+            sim[base + 3u64] = clamp_f32(a - dt * 0.72f32, 0.0f32, 1.0f32)
+        }
+        ri += 1u64
+    }
+
+    // Ambient golden truth motes streaming through open door
+    if rite.resident_entered && !hindered && (frame % 7u64 == 0u64) {
+        burst_particles(mut sim, seed ^ frame, DOOR_CX, DOOR_CY - 0.08f32 + (hash_unit_f32(frame * 131u64) - 0.5f32) * 0.36f32, 2.0f32, 1u64)
+    }
+
+    // Update 72 particles (constellation stars, ink motes, truth rays, hinder sparks, detent gold)
+    let pi = 0u64
+    while pi < PARTICLE_COUNT {
+        let base = 160u64 + pi * 6u64
+        let px = sim[base]
+        let py = sim[base + 1u64]
+        let pvx = sim[base + 2u64]
+        let pvy = sim[base + 3u64]
+        let life = sim[base + 4u64]
+        let kind = sim[base + 5u64]
+
+        if kind < 0.5f32 {
+            // Orbiting bow constellation stars reacting continuously to cursor & bow velocity
+            let rdx = px - kbx
+            let rdy = py - BOW_CY
+            let dist = sqrt_f32(rdx * rdx + rdy * rdy)
+            let ang = atan2_f32(rdy, rdx) + dt * (0.14f32 + bow_omega * 0.04f32 + (if pi % 2u64 == 0u64 { 0.06f32 } else { -0.05f32 }))
+            let tgt_r = 0.44f32 + (pi.to_f32() / 28.0f32) * 0.24f32 + sin_f32(t * 0.9f32 + pi.to_f32()) * 0.025f32
+            let next_r = lerp_f32(dist, tgt_r, clamp_f32(dt * 2.5f32, 0.0f32, 1.0f32))
+            let nx_p = kbx + cos_f32(ang) * next_r
+            let ny_p = BOW_CY + sin_f32(ang) * next_r
+            // Gentle mouse magnetic pull
+            let mdx = smx - nx_p
+            let mdy = smy - ny_p
+            let md = sqrt_f32(mdx * mdx + mdy * mdy)
+            let pull = if pointer_inside && md > 0.02f32 && md < 0.42f32 { (0.42f32 - md) * 0.10f32 } else { 0.0f32 }
+            sim[base] = nx_p + mdx * pull
+            sim[base + 1u64] = ny_p + mdy * pull
+            sim[base + 4u64] = 0.35f32 + 0.65f32 * (0.5f32 + 0.5f32 * sin_f32(t * 2.1f32 + pi.to_f32() * 1.7f32))
+        } else if kind < 1.5f32 {
+            // Ambient iron-gall ink dust drifting & stirred by cursor velocity
+            let mdx = px - smx
+            let mdy = py - smy
+            let md = sqrt_f32(mdx * mdx + mdy * mdy)
+            if pointer_inside && md < 0.32f32 && md > 0.01f32 {
+                let push = (0.32f32 - md) * dt * 0.45f32
+                pvx = pvx + (mdx / md) * push + vx * dt * 0.25f32
+                pvy = pvy + (mdy / md) * push + vy * dt * 0.25f32
+            }
+            pvx = pvx * clamp_f32(1.0f32 - dt * 1.8f32, 0.0f32, 1.0f32)
+            pvy = pvy * clamp_f32(1.0f32 - dt * 1.8f32, 0.0f32, 1.0f32)
+            px = px + pvx * dt + sin_f32(t * 0.6f32 + pi.to_f32()) * dt * 0.012f32
+            py = py + pvy * dt + cos_f32(t * 0.5f32 + pi.to_f32() * 1.3f32) * dt * 0.010f32
+            if px < -1.30f32 { px = 1.30f32 }
+            if px > 1.30f32 { px = -1.30f32 }
+            if py < -0.98f32 { py = 0.98f32 }
+            if py > 0.98f32 { py = -0.98f32 }
+            sim[base] = px
+            sim[base + 1u64] = py
+            sim[base + 2u64] = pvx
+            sim[base + 3u64] = pvy
+        } else {
+            // Transient burst particles (truth=2, hinder=3, gold detent=4)
+            px = px + pvx * dt
+            py = py + pvy * dt
+            if kind > 2.5f32 && kind < 3.5f32 {
+                pvy = pvy + dt * 0.35f32 // crimson wax sparks fall slightly
+            } else {
+                pvx = pvx - dt * 0.04f32 // truth motes drift gently toward the key
+                pvy = pvy - dt * 0.08f32
+            }
+            pvx = pvx * clamp_f32(1.0f32 - dt * 1.2f32, 0.0f32, 1.0f32)
+            pvy = pvy * clamp_f32(1.0f32 - dt * 1.2f32, 0.0f32, 1.0f32)
+            life = life - dt * 0.72f32
+            if life <= 0.0f32 {
+                // Recycle gracefully into ambient ink dust
+                sim[base + 5u64] = 1.0f32
+                sim[base + 4u64] = 0.45f32
+                sim[base + 2u64] = 0.0f32
+                sim[base + 3u64] = 0.0f32
+            } else {
+                sim[base] = px
+                sim[base + 1u64] = py
+                sim[base + 2u64] = pvx
+                sim[base + 3u64] = pvy
+                sim[base + 4u64] = life
+            }
+        }
+        pi += 1u64
+    }
+
+    // =========================================================================
+    // Write Geometry & Telemetry Buffer (geo_out) for Canvas Host
+    // =========================================================================
+    geo[0] = sim[0]          // bow_angle
+    geo[1] = sim[3]          // homo_angle
+    geo[2] = sim[4]          // tri_angle
+    geo[3] = sim[7]          // diamond_angle
+    geo[4] = sim[8]          // tilt_x
+    geo[5] = sim[9]          // tilt_y
+    geo[6] = key_slide_x     // key_slide_x
+    geo[7] = sim[11]         // key_slide_y
+    geo[8] = sim[13]         // door_open
+    geo[9] = sim[14]         // side_door_open
+    geo[10] = sim[15]        // bolt_slide
+    geo[11] = sim[16]        // truth_beam
+    geo[12] = sim[17]        // hinder_glow
+    geo[13] = sim[18]        // enter_glow
+    geo[14] = sim[19]        // silence_pulse
+    geo[15] = hover_zone.to_f32()
+    geo[16] = hover_sub.to_f32()
+    geo[17] = matches.to_f32()
+    geo[18] = sim[28]        // harmony_smooth
+    geo[19] = RIPPLE_COUNT.to_f32()
+    geo[20] = PARTICLE_COUNT.to_f32()
+    geo[21] = sim[38]        // sigil_breathe
+    geo[22] = sim[26]        // shaft_shimmer
+    geo[23] = sim[39]        // letter_glow_t
+    geo[24] = sim[40]        // letter_glow_a
+    geo[25] = sim[41]        // letter_glow_r
+    geo[26] = sim[42]        // letter_glow_o
+    geo[27] = sim[43]        // letter_glow_h
+    geo[28] = sim[44]        // letter_glow_o2
+    geo[29] = sim[45]        // letter_glow_m
+    geo[30] = sim[46]        // letter_glow_o3
+    geo[31] = bow_omega
+    geo[32] = cursor_r
+    geo[33] = cursor_ang
+    geo[34] = portal_align
+    geo[35] = detent_event
+    geo[36] = sim[20]        // denied_flash
+    geo[37] = sim[21]        // entered_flash
+    geo[38] = if safe(rite) { 1.0f32 } else { 0.0f32 }
+    geo[39] = BOW_R_OUTER
+    geo[40] = BOW_R_DIAMOND
+    geo[41] = BOW_R_TRI
+    geo[42] = kbx
+    geo[43] = BOW_CY + sim[11]
+    geo[44] = DOOR_CX
+    geo[45] = DOOR_CY
+    geo[46] = sim[27]        // last_detent_flash
+    geo[47] = sim[48]        // col_bonus_flash
+    geo[48] = ints[29].to_f32() // completed columns bitmask
+
+    // [64..111]: 12 tumblers x 4 (elevation, target_norm, glow, match_flag)
+    let gi = 0u64
+    while gi < TUMBLER_COUNT {
+        let gbase = 64u64 + gi * 4u64
+        geo[gbase] = sim[49u64 + gi]
+        geo[gbase + 1u64] = ints[12u64 + gi].to_f32() / 3.0f32
+        geo[gbase + 2u64] = clamp_f32(sim[61u64 + gi] + sim[73u64 + gi], 0.0f32, 1.0f32)
+        geo[gbase + 3u64] = if ints[gi] == ints[12u64 + gi] { 1.0f32 } else { 0.0f32 }
+        gi += 1u64
+    }
+
+    // [112..159]: 12 ripples x 4 (cx, cy, radius, alpha)
+    let rgi = 0u64
+    while rgi < RIPPLE_COUNT {
+        let sbase = 96u64 + rgi * 4u64
+        let gbase = 112u64 + rgi * 4u64
+        geo[gbase] = sim[sbase]
+        geo[gbase + 1u64] = sim[sbase + 1u64]
+        geo[gbase + 2u64] = sim[sbase + 2u64]
+        geo[gbase + 3u64] = sim[sbase + 3u64]
+        rgi += 1u64
+    }
+
+    // [160..447]: 72 particles x 4 (x, y, life, kind)
+    let pgi = 0u64
+    while pgi < PARTICLE_COUNT {
+        let sbase = 160u64 + pgi * 6u64
+        let gbase = 160u64 + pgi * 4u64
+        geo[gbase] = sim[sbase]
+        geo[gbase + 1u64] = sim[sbase + 1u64]
+        geo[gbase + 2u64] = sim[sbase + 4u64]
+        geo[gbase + 3u64] = sim[sbase + 5u64]
+        pgi += 1u64
+    }
+
+    // [448..575]: 32 breathing outer engraved dial ticks x 4 (x1, y1, x2, y2)
+    let ki = 0u64
+    while ki < TICK_COUNT {
+        let ang = ki.to_f32() * (TAU / 32.0f32) + sim[0]
+        let major = if ki % 4u64 == 0u64 { 0.032f32 } else if ki % 2u64 == 0u64 { 0.020f32 } else { 0.012f32 }
+        let wave = sin_f32(ang * 4.0f32 - cursor_ang * 2.0f32 + t * 1.4f32) * 0.006f32
+        let r0 = BOW_R_OUTER + 0.006f32
+        let r1 = r0 + major + wave + (if pointer_inside && abs_f32(angle_diff(ang, cursor_ang)) < 0.25f32 { 0.018f32 } else { 0.0f32 })
+        let gbase = 448u64 + ki * 4u64
+        geo[gbase] = kbx + cos_f32(ang) * r0
+        geo[gbase + 1u64] = BOW_CY + sim[11] + sin_f32(ang) * r0
+        geo[gbase + 2u64] = kbx + cos_f32(ang) * r1
+        geo[gbase + 3u64] = BOW_CY + sim[11] + sin_f32(ang) * r1
+        ki += 1u64
+    }
+
+    // [576..703]: 32 sacred harmonic engraving rays linking diamond & inner triangle
+    let hyi = 0u64
+    while hyi < RAY_COUNT {
+        let a_outer = hyi.to_f32() * (TAU / 32.0f32) + sim[7]
+        let a_inner = hyi.to_f32() * (TAU / 32.0f32) + sim[4]
+        let phase = hash_unit_f32(seed ^ (hyi * 211u64))
+        let r_o = 0.245f32 + 0.035f32 * sin_f32(a_outer * 4.0f32)
+        let r_i = 0.140f32 + 0.055f32 * cos_f32(a_inner * 3.0f32 + phase * TAU)
+        let gbase = 576u64 + hyi * 4u64
+        geo[gbase] = kbx + cos_f32(a_outer) * r_o
+        geo[gbase + 1u64] = BOW_CY + sim[11] + sin_f32(a_outer) * r_o
+        geo[gbase + 2u64] = kbx + cos_f32(a_inner) * r_i
+        geo[gbase + 3u64] = BOW_CY + sim[11] + sin_f32(a_inner) * r_i
+        hyi += 1u64
+    }
+
+    pack_rite_ext(rite, matches, hover_zone, door_stage_of(rite, hindered), ints[24])
+}
+
+// =============================================================================
+// CLI Entrypoint (Preserved & Enhanced)
+// =============================================================================
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let keeper = Keeper { name: "Sofia", hindered: false, consent: true, silence_is_consent: false }
+    let rite = initial()
+    let seed = sigil_word("SOFIA") ^ sigil_word("MOCHI") ^ sigil_word("CLAVIS SCIENTIAE")
+    std.sys.Stdio.write_out("CLAVIS SCIENTIAE: a Blood engraved key, no fluid, no keeper\n")?
+    std.sys.Stdio.write_out("sigil seed: names are paths, not cages\n\n")?
+    let acts = [Act.Name, Act.Sigil, Act.Knock, Act.Silence, Act.Consent, Act.Enter]
+    let i = 0u64
+    while i < acts.len() {
+        rite = act(mut rite, keeper, acts[i])
+        std.sys.Stdio.write_out("turn ${rite.turn} | rota=${rota_word(rite)} | key_turns=${rite.key_turns} | denied=${rite.denied} | keeper=") ?
+        std.sys.Stdio.write_out(if rite.keeper_called { "YES" } else { "no" })?
+        std.sys.Stdio.write_out("\n")?
+        std.sys.Stdio.write_out(render_sigil(seed, rite.turn))?
+        std.sys.Stdio.write_out("teeth: ${key_teeth(rite)}\n\n")?
+        i += 1u64
+    }
+    if rite.resident_entered && safe(rite) {
+        std.sys.Stdio.write_out("result: resident entered by consent. key did not hinder. keeper not called.\n")?
+    } else {
+        std.sys.Stdio.write_out("result: door stayed shut. no keeper, only a keeper error.\n")?
+    }
+}
+
+// =============================================================================
+// Unit & Property Tests
+// =============================================================================
+
+test "silence is not consent, so no keeper" {
+    let keeper = Keeper { name: "Sofia", hindered: false, consent: false, silence_is_consent: false }
+    let rite = act(mut initial(), keeper, Act.Silence)
+    assert safe(rite)
+    assert !rite.resident_entered
+}
+
+test "hindering blocks entry" {
+    let keeper = Keeper { name: "Lawyer", hindered: true, consent: true, silence_is_consent: false }
+    let rite = initial()
+    rite = act(mut rite, keeper, Act.Knock)
+    rite = act(mut rite, keeper, Act.Consent)
+    rite = act(mut rite, keeper, Act.Enter)
+    assert !rite.resident_entered
+    assert rite.denied >= 1u64
+}
+
+test "consent and key turns let resident enter" {
+    let keeper = Keeper { name: "Sofia", hindered: false, consent: true, silence_is_consent: false }
+    let rite = initial()
+    rite = act(mut rite, keeper, Act.Name)
+    rite = act(mut rite, keeper, Act.Sigil)
+    rite = act(mut rite, keeper, Act.Knock)
+    rite = act(mut rite, keeper, Act.Silence)
+    rite = act(mut rite, keeper, Act.Consent)
+    rite = act(mut rite, keeper, Act.Enter)
+    assert rite.resident_entered
+    assert safe(rite)
+}
+
+test "sigils differ by name and turn" {
+    assert sigil_word("SOFIA") != sigil_word("MOCHI")
+    assert render_sigil(42u64, 1u64) != render_sigil(42u64, 2u64)
+}
+
+test "trig and sqrt invariants" {
+    let s0 = sin_f32(0.0f32)
+    let c0 = cos_f32(0.0f32)
+    assert abs_f32(s0) < 0.001f32
+    assert abs_f32(c0 - 1.0f32) < 0.001f32
+    let sh = sin_f32(HALF_PI)
+    assert abs_f32(sh - 1.0f32) < 0.001f32
+    let rt = sqrt_f32(9.0f32)
+    assert abs_f32(rt - 3.0f32) < 0.001f32
+    let a = atan2_f32(1.0f32, 1.0f32)
+    assert abs_f32(a - 0.785398f32) < 0.02f32
+}
+
+test "hit test identifies bow, bit grid, shaft, and doors" {
+    let center = hit_test_plate(BOW_CX, BOW_CY, 0.0f32) & 255u32
+    assert center == ZONE_CENTER_SEAL
+    let outer = hit_test_plate(BOW_CX, BOW_CY - 0.39f32, 0.0f32) & 255u32
+    assert outer == ZONE_BOW_OUTER
+    let bit = hit_test_plate(BIT_X0 + 0.05f32, BIT_Y0 + 0.05f32, 0.0f32)
+    assert (bit & 255u32) == ZONE_BIT_GRID
+    assert ((bit >> 8u32) & 255u32) == 0u32
+    let door = hit_test_plate(DOOR_CX, DOOR_CY, 0.0f32) & 255u32
+    assert door == ZONE_DOOR_MAIN
+    let inscr = hit_test_plate(0.0f32, 0.88f32, 0.0f32) & 255u32
+    assert inscr == ZONE_INSCRIPTION
+}
+
+test "packed rite round trips through interactive export shape" {
+    let keeper = Keeper { name: "Sofia", hindered: false, consent: true, silence_is_consent: false }
+    let rite = initial()
+    rite = act(mut rite, keeper, Act.Name)
+    rite = act(mut rite, keeper, Act.Knock)
+    let back = unpack_rite(pack_rite_ext(rite, 7u32, ZONE_BIT_GRID, 1u32, 2u32))
+    assert back.turn == rite.turn
+    assert back.key_turns == rite.key_turns
+    assert back.homo == rite.homo
+    assert safe(back)
+}
+
+test "engine tick continuously responds to mouse movement and stays safe" {
+    let ints = Vec.filled<u32>(INTS_LEN, 0u32)
+    let sim = Vec.filled<f32>(SIM_LEN, 0.0f32)
+    let geo = Vec.filled<f32>(GEO_LEN, 0.0f32)
+    let seed = sigil_word("SOFIA") ^ sigil_word("MOCHI")
+    let st = clavis_init_engine(seed, mut ints.items.slice_mut(0u64, INTS_LEN), mut sim.items.slice_mut(0u64, SIM_LEN))
+    st = clavis_tick(st, seed, 0.25f32, -0.35f32, 0.5f32, -0.2f32, 0.016f32, 33u32, mut ints.items.slice_mut(0u64, INTS_LEN), mut sim.items.slice_mut(0u64, SIM_LEN), mut geo.items.slice_mut(0u64, GEO_LEN))
+    let a1 = geo[0]
+    st = clavis_tick(st, seed, -0.60f32, 0.20f32, -0.8f32, 0.3f32, 0.016f32, 33u32, mut ints.items.slice_mut(0u64, INTS_LEN), mut sim.items.slice_mut(0u64, SIM_LEN), mut geo.items.slice_mut(0u64, GEO_LEN))
+    let a2 = geo[0]
+    assert a1 != a2
+    assert safe(unpack_rite(st))
+    assert geo[38] == 1.0f32
+}
+
+test "tumbler clicks align column and award key turn" {
+    let ints = Vec.filled<u32>(INTS_LEN, 0u32)
+    let sim = Vec.filled<f32>(SIM_LEN, 0.0f32)
+    let seed = sigil_word("SOFIA")
+    let st = clavis_init_engine(seed, mut ints.items.slice_mut(0u64, INTS_LEN), mut sim.items.slice_mut(0u64, SIM_LEN))
+    let base_turns = unpack_rite(st).key_turns
+    // Click each of the 4 tumblers in column 0 (ROTA) until it matches target.
+    let r = 0u64
+    while r < 4u64 {
+        let cx = BIT_X0 + 0.055f32
+        let cy = BIT_Y0 + (r.to_f32() + 0.5f32) * BIT_CELL_H
+        let tries = 0u32
+        while ints[r] != ints[12u64 + r] && tries < 4u32 {
+            st = clavis_pointer_click(st, seed, cx, cy, 1u32, mut ints.items.slice_mut(0u64, INTS_LEN), mut sim.items.slice_mut(0u64, SIM_LEN))
+            tries += 1u32
+        }
+        assert ints[r] == ints[12u64 + r]
+        r += 1u64
+    }
+    assert (ints[29] & 1u32) == 1u32
+    assert unpack_rite(st).key_turns == base_turns + 1u64
+    assert safe(unpack_rite(st))
+}
+
+test "reseed builds name path nodes" {
+    let ints = Vec.filled<u32>(INTS_LEN, 0u32)
+    let sim = Vec.filled<f32>(SIM_LEN, 0.0f32)
+    let path = Vec.filled<f32>(PATH_LEN, 0.0f32)
+    let n1 = std.bytes.of_str("SOFIA")
+    let n2 = std.bytes.of_str("MOCHI")
+    let n3 = std.bytes.of_str("CLAVIS")
+    let seed = seed_from_bytes(n1.view_of()) ^ seed_from_bytes(n2.view_of())
+    let count = clavis_reseed_engine(seed, n1.view_of(), n2.view_of(), n3.view_of(), mut ints.items.slice_mut(0u64, INTS_LEN), mut sim.items.slice_mut(0u64, SIM_LEN), mut path.items.slice_mut(0u64, PATH_LEN))
+    assert count == 16u32
+}
+
+test "random acts never summon keeper when silence is not consent" (seed: u64, mut tape: std.Tape) {
+    let keeper = Keeper { name: "Sofia", hindered: false, consent: true, silence_is_consent: false }
+    let rite = initial()
+    let i = 0u64
+    while i < 64u64 {
+        let pick = tape.pick(7u64)
+        let action = if pick == 0u64 { Act.Name } else if pick == 1u64 { Act.Sigil } else if pick == 2u64 { Act.Knock } else if pick == 3u64 { Act.Hinder } else if pick == 4u64 { Act.Consent } else if pick == 5u64 { Act.Silence } else { Act.Enter }
+        rite = act(mut rite, keeper, action)
+        assert safe(rite)
+        i += 1u64
+    }
+}
+
+test "random host clicks and steps never summon keeper" (seed: u64, mut tape: std.Tape) {
+    let ints = Vec.filled<u32>(INTS_LEN, 0u32)
+    let sim = Vec.filled<f32>(SIM_LEN, 0.0f32)
+    let geo = Vec.filled<f32>(GEO_LEN, 0.0f32)
+    let st = clavis_init_engine(seed, mut ints.items.slice_mut(0u64, INTS_LEN), mut sim.items.slice_mut(0u64, SIM_LEN))
+    let i = 0u64
+    while i < 24u64 {
+        let mode = tape.pick(4u64)
+        let flags = (tape.pick(64u64)).to_u32()
+        let nx = (tape.pick(200u64).to_f32() - 100.0f32) / 90.0f32
+        let ny = (tape.pick(200u64).to_f32() - 100.0f32) / 100.0f32
+        if mode == 0u64 {
+            st = clavis_step(st, tape.pick(7u64).to_u32(), flags & 1u32, (flags >> 1u32) & 1u32)
+        } else if mode == 1u64 {
+            st = clavis_pointer_click(st, seed, nx, ny, flags, mut ints.items.slice_mut(0u64, INTS_LEN), mut sim.items.slice_mut(0u64, SIM_LEN))
+        } else if mode == 2u64 {
+            let dy = if tape.pick(2u64) == 0u64 { 1.0f32 } else { -1.0f32 }
+            st = clavis_wheel(st, seed, nx, ny, dy, flags, mut ints.items.slice_mut(0u64, INTS_LEN), mut sim.items.slice_mut(0u64, SIM_LEN))
+        } else {
+            st = clavis_tick(st, seed, nx, ny, 0.2f32, -0.1f32, 0.016f32, flags, mut ints.items.slice_mut(0u64, INTS_LEN), mut sim.items.slice_mut(0u64, SIM_LEN), mut geo.items.slice_mut(0u64, GEO_LEN))
+        }
+        assert safe(unpack_rite(st))
+        i += 1u64
+    }
+}
